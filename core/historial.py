@@ -5,6 +5,7 @@
 #   comparaciones — una fila por consulta
 #   resultados    — una fila por candidato encontrado
 
+import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -64,10 +65,16 @@ def guardar_comparacion(tipo: str, consulta: str, resultados: list) -> int:
         comparacion_id = cur.lastrowid
 
         for r in resultados:
+            reporte = r.get("reporte", {})
+            # El reporte es ahora un dict estructurado; se serializa para SQLite
+            if isinstance(reporte, dict):
+                reporte_str = json.dumps(reporte, ensure_ascii=False)
+            else:
+                reporte_str = reporte  # compatibilidad con formato viejo (string)
             conn.execute(
                 """INSERT INTO resultados (comparacion_id, modelo, score_similitud, reporte)
                    VALUES (?, ?, ?, ?)""",
-                (comparacion_id, r["modelo"], str(r.get("score_similitud", "")), r.get("reporte", ""))
+                (comparacion_id, r["modelo"], str(r.get("score_similitud", "")), reporte_str)
             )
 
         conn.commit()
@@ -94,12 +101,30 @@ def obtener_comparaciones(limite: int = 100) -> list:
                 "SELECT * FROM resultados WHERE comparacion_id = ?",
                 (fila["id"],)
             ).fetchall()
+            resultados_lista = []
+            for row in resultados:
+                r = dict(row)
+                reporte_raw = r.get("reporte", "")
+                try:
+                    # Nuevo formato: JSON serializado
+                    r["reporte"] = json.loads(reporte_raw) if reporte_raw else {}
+                except (json.JSONDecodeError, TypeError):
+                    # Formato viejo: string markdown — envolver para compatibilidad
+                    r["reporte"] = {
+                        "veredicto":     "REQUIERE_REVISION",
+                        "resumen":       "",
+                        "tabla":         [],
+                        "no_verificado": [],
+                        "raw":           reporte_raw,
+                    }
+                resultados_lista.append(r)
+
             comparaciones.append({
-                "id": fila["id"],
-                "fecha": fila["fecha"],
-                "tipo": fila["tipo"],
-                "consulta": fila["consulta"],
-                "resultados": [dict(r) for r in resultados]
+                "id":        fila["id"],
+                "fecha":     fila["fecha"],
+                "tipo":      fila["tipo"],
+                "consulta":  fila["consulta"],
+                "resultados": resultados_lista,
             })
 
         return comparaciones

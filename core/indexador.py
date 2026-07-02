@@ -141,9 +141,43 @@ def _separar_por_modelo(catalogo: dict) -> dict[str, dict]:
             if nombre in productos:
                 productos[nombre]["tablas"].append(tabla)
 
+    # Estrategia 4: tablas sin columna identificadora conocida
+    # Si col_0 existe y sus valores son cortos (< 30 chars) y no son
+    # frases descriptivas, se tratan como nombres de modelo.
+    tablas_col0 = []
+    for tabla in tablas_generales:
+        columnas = tabla.get("columnas", [])
+        if "col_0" not in columnas:
+            continue
+        valores_col0 = [
+            str(f.get("col_0", "")).strip()
+            for f in tabla.get("filas", [])
+            if f.get("col_0") and len(str(f.get("col_0", ""))) < 30
+            and len(str(f.get("col_0", "")).split()) <= 5
+        ]
+        if valores_col0:
+            tablas_col0.append((tabla, valores_col0))
+
+    for tabla, modelos_col0 in tablas_col0:
+        tablas_generales_restantes = [t for t in tablas_generales if t is not tabla]
+        for nombre in modelos_col0:
+            nombre_limpio = nombre.upper()
+            if nombre_limpio not in productos:
+                productos[nombre_limpio] = {"curvas": [], "tablas": []}
+            if tabla not in productos[nombre_limpio]["tablas"]:
+                productos[nombre_limpio]["tablas"].append(tabla)
+
+    # Determinar qué tablas son realmente generales
+    # (las que no fueron asignadas por col_0)
+    tablas_asignadas_col0 = {id(t) for t, _ in tablas_col0}
+    tablas_realmente_generales = [
+        t for t in tablas_generales
+        if id(t) not in tablas_asignadas_col0
+    ]
+
     # Tablas generales: agregar a todos
     for nombre in productos:
-        productos[nombre]["tablas"].extend(tablas_generales)
+        productos[nombre]["tablas"].extend(tablas_realmente_generales)
 
     return productos
 

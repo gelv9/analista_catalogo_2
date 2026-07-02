@@ -27,3 +27,4 @@ __pycache__/
 .byaldi/
 fixtures/*.pdf
 fixtures/*.png
+data/

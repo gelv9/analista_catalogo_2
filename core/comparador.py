@@ -4,6 +4,7 @@
 #   A) JSON ya extraido de un PDF nuevo (via pipeline)
 #   B) Consulta en texto libre del usuario
 # En ambos casos busca candidatos en Qdrant y Claude compara JSON vs JSON.
+# La respuesta de Claude es un dict estructurado, no texto markdown.
 
 import os
 import json
@@ -49,6 +50,7 @@ def buscar_candidatos(vector: list, top_k: int = 3) -> list[dict]:
         for r in resultados.points
     ]
 
+
 def vectorizar_texto(texto: str) -> list:
     """Convierte texto libre a vector para buscar en Qdrant."""
     embedder = _get_embedder()
@@ -81,11 +83,30 @@ def vectorizar_producto(producto_json: dict) -> list:
     return list(embedder.embed([texto]))[0].tolist()
 
 
-def comparar_con_claude(producto_nuevo: dict, candidato: dict) -> str:
+def _limpiar_json(texto: str) -> str:
+    """Quita bloques de markdown si Claude los agrega alrededor del JSON."""
+    texto = texto.strip()
+    if texto.startswith("```"):
+        partes = texto.split("```")
+        texto = partes[1] if len(partes) > 1 else texto
+        if texto.startswith("json"):
+            texto = texto[4:]
+    return texto.strip()
+
+
+def comparar_con_claude(producto_nuevo: dict, candidato: dict) -> dict:
     """
     Claude compara el producto nuevo contra el candidato de la base.
-    Recibe dos JSONs, devuelve un reporte de sustitucion en texto.
-    Claude no ve ningun PDF — solo los datos ya extraidos.
+    Recibe dos JSONs, devuelve un dict estructurado:
+      {
+        veredicto: str,
+        resumen: str,
+        tabla: [ {nucleo_seguridad, parametro, solicitado, candidato,
+                  diferencia, estado, nota} ],
+        no_verificado: [str]
+      }
+    Si la respuesta no es JSON valido, devuelve un fallback con el texto
+    crudo en "raw" para no romper la UI.
     """
     prompt_base = _PROMPT_PATH.read_text(encoding="utf-8")
 
@@ -108,13 +129,34 @@ def comparar_con_claude(producto_nuevo: dict, candidato: dict) -> str:
         temperature=0,
         messages=[{"role": "user", "content": contenido}],
     )
-    return respuesta.content[0].text
+
+    texto = _limpiar_json(respuesta.content[0].text)
+
+    try:
+        datos = json.loads(texto)
+    except json.JSONDecodeError:
+        # Fallback: no rompe la app, muestra el texto crudo
+        datos = {
+            "veredicto": "REQUIERE_REVISION",
+            "resumen": "No se pudo estructurar la respuesta automáticamente.",
+            "tabla": [],
+            "no_verificado": [],
+            "raw": texto,
+        }
+
+    # Defaults defensivos por si Claude omite alguna clave
+    datos.setdefault("veredicto", "REQUIERE_REVISION")
+    datos.setdefault("resumen", "")
+    datos.setdefault("tabla", [])
+    datos.setdefault("no_verificado", [])
+    return datos
 
 
 def comparar_desde_texto(consulta: str, top_k: int = 3) -> list[dict]:
     """
     Caso B: el usuario describe el producto en texto libre.
     Busca candidatos en Qdrant y compara cada uno con Claude.
+    Devuelve lista ordenada de mayor a menor score.
     """
     vector = vectorizar_texto(consulta)
     candidatos = buscar_candidatos(vector, top_k=top_k)
@@ -126,10 +168,13 @@ def comparar_desde_texto(consulta: str, top_k: int = 3) -> list[dict]:
             c["producto"]
         )
         resultados.append({
-            "modelo": c["producto"]["modelo"],
+            "modelo": c["producto"].get("modelo", ""),
             "score_similitud": round(c["score"], 3),
             "reporte": reporte,
         })
+
+    # Ordenar de mayor a menor similitud
+    resultados.sort(key=lambda r: r["score_similitud"], reverse=True)
     return resultados
 
 
@@ -137,6 +182,7 @@ def comparar_desde_json(producto_nuevo: dict, top_k: int = 3) -> list[dict]:
     """
     Caso A: el producto nuevo ya fue extraido de un PDF (es un JSON).
     Busca candidatos en Qdrant y compara cada uno con Claude.
+    Devuelve lista ordenada de mayor a menor score.
     """
     vector = vectorizar_producto(producto_nuevo)
     candidatos = buscar_candidatos(vector, top_k=top_k)
@@ -145,8 +191,11 @@ def comparar_desde_json(producto_nuevo: dict, top_k: int = 3) -> list[dict]:
     for c in candidatos:
         reporte = comparar_con_claude(producto_nuevo, c["producto"])
         resultados.append({
-            "modelo": c["producto"]["modelo"],
+            "modelo": c["producto"].get("modelo", ""),
             "score_similitud": round(c["score"], 3),
             "reporte": reporte,
         })
+
+    # Ordenar de mayor a menor similitud
+    resultados.sort(key=lambda r: r["score_similitud"], reverse=True)
     return resultados

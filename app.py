@@ -68,6 +68,171 @@ if "seccion" not in st.session_state:
 def ir_a(nombre):
     st.session_state["seccion"] = nombre
 
+# ── Helpers de render: semáforo + tabla comparativa ──────────────────────────
+
+_COLOR_BG = {
+    "COMPATIBLE":        "#e8f5e9",
+    "INCOMPATIBLE":      "#fdecea",
+    "REQUIERE_REVISION": "#fff8e1",
+}
+_COLOR_TEXTO = {
+    "COMPATIBLE":        "#1a6e1a",
+    "INCOMPATIBLE":      "#8b0000",
+    "REQUIERE_REVISION": "#7a4f00",
+}
+_COLOR_BORDE = {
+    "COMPATIBLE":        "#1a6e1a",
+    "INCOMPATIBLE":      "#8b0000",
+    "REQUIERE_REVISION": "#b8860b",
+}
+_ICONO_ESTADO = {
+    "ok":       "✅",
+    "alerta":   "⚠️",
+    "error":    "❌",
+    "sin_dato": "—",
+}
+
+
+def _render_tabla_html(tabla: list):
+    """
+    Renderiza la tabla comparativa como HTML con colores por fila según estado.
+    Filas de núcleo de seguridad llevan fondo naranja claro para diferenciarlas.
+    """
+    COLOR_FILA = {
+        "ok":       "#f0faf0",
+        "alerta":   "#fffbeb",
+        "error":    "#fff5f5",
+        "sin_dato": "#fafafa",
+    }
+    ICONO_HTML = {
+        "ok":       "<span style='color:#1a6e1a;font-weight:700;'>✓</span>",
+        "alerta":   "<span style='color:#b8860b;font-weight:700;'>⚠</span>",
+        "error":    "<span style='color:#8b0000;font-weight:700;'>✗</span>",
+        "sin_dato": "<span style='color:#808080;'>—</span>",
+    }
+    cabecera = (
+        "<tr style='background:#2e6da4;color:white;font-size:0.82rem;'>"
+        "<th style='padding:6px 8px;text-align:left;'>Parámetro</th>"
+        "<th style='padding:6px 8px;text-align:left;'>Solicitado</th>"
+        "<th style='padding:6px 8px;text-align:left;'>Candidato</th>"
+        "<th style='padding:6px 8px;text-align:center;'>Diferencia</th>"
+        "<th style='padding:6px 8px;text-align:center;width:40px;'></th>"
+        "</tr>"
+    )
+    filas_html = []
+    for f in tabla:
+        estado = f.get("estado", "sin_dato")
+        # Núcleo de seguridad: fondo naranja claro, independiente del estado
+        bg = "#fff3e0" if f.get("nucleo_seguridad") else COLOR_FILA.get(estado, "#fafafa")
+        icono = ICONO_HTML.get(estado, "—")
+        param = f.get("parametro") or "—"
+        nota  = f.get("nota", "")
+        if nota:
+            param = f"{param}<br/><span style='font-size:0.72rem;color:#666;'>{nota}</span>"
+        filas_html.append(
+            f"<tr style='background:{bg};font-size:0.82rem;border-bottom:1px solid #e0e0e0;'>"
+            f"<td style='padding:5px 8px;'>{param}</td>"
+            f"<td style='padding:5px 8px;'>{f.get('solicitado') or '—'}</td>"
+            f"<td style='padding:5px 8px;'>{f.get('candidato') or '—'}</td>"
+            f"<td style='padding:5px 8px;text-align:center;'>{f.get('diferencia') or '—'}</td>"
+            f"<td style='padding:5px 8px;text-align:center;'>{icono}</td>"
+            f"</tr>"
+        )
+    html = (
+        "<div style='overflow-x:auto;'>"
+        "<table style='width:100%;border-collapse:collapse;'>"
+        f"<thead>{cabecera}</thead>"
+        f"<tbody>{''.join(filas_html)}</tbody>"
+        "</table></div>"
+    )
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def mostrar_resultado(r: dict, key_prefix: str = ""):
+    """
+    Renderiza un resultado de comparación:
+      - Bloque semáforo (color según veredicto LLM) + tabla comparativa
+      - Pie condicional con datos no verificados
+      - Botón de descarga PDF
+    """
+    reporte = r.get("reporte", {})
+
+    # Compatibilidad con reportes viejos guardados como string markdown
+    if isinstance(reporte, str):
+        reporte = {
+            "veredicto":    "REQUIERE_REVISION",
+            "resumen":      "",
+            "tabla":        [],
+            "no_verificado": [],
+            "raw":          reporte,
+        }
+
+    veredicto = reporte.get("veredicto", "REQUIERE_REVISION")
+    resumen   = reporte.get("resumen", "")
+    tabla     = reporte.get("tabla", [])
+    no_ver    = reporte.get("no_verificado", [])
+    score     = r.get("score_similitud", 0)
+    modelo    = r.get("modelo", "")
+    consulta  = r.get("consulta", "")
+
+    bg    = _COLOR_BG.get(veredicto, "#fff8e1")
+    texto = _COLOR_TEXTO.get(veredicto, "#7a4f00")
+    borde = _COLOR_BORDE.get(veredicto, "#b8860b")
+
+    # ── Layout: bloque semáforo izquierda | tabla derecha ────────────────────
+    col_badge, col_tabla = st.columns([1, 2.8], gap="medium")
+
+    with col_badge:
+        st.markdown(
+            f"""<div style="
+                background:{bg};border:2px solid {borde};border-radius:12px;
+                padding:1.2rem 1rem;height:100%;
+                display:flex;flex-direction:column;justify-content:center;">
+                <div style="font-size:1.3rem;font-weight:700;color:{texto};line-height:1.2;">
+                    {veredicto.replace('_', ' ')}
+                </div>
+                <div style="font-size:0.82rem;color:{texto};margin-top:0.5rem;line-height:1.4;">
+                    {resumen}
+                </div>
+                <div style="margin-top:1rem;font-size:0.78rem;color:#555;">
+                    <b>{modelo}</b><br/>Similitud: {score:.1%}
+                </div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+
+    with col_tabla:
+        if tabla:
+            _render_tabla_html(tabla)
+        else:
+            st.info("Sin parámetros comparables disponibles.")
+
+    # ── Pie: no verificado ────────────────────────────────────────────────────
+    if no_ver:
+        st.caption("**No verificado:** " + " · ".join(no_ver))
+
+    # Fallback texto crudo (reportes viejos del historial)
+    if reporte.get("raw"):
+        with st.expander("Ver reporte anterior completo"):
+            st.markdown(reporte["raw"])
+
+    # ── Botón descarga PDF ────────────────────────────────────────────────────
+    pdf_bytes = generar_reporte_pdf(
+        consulta=consulta,
+        modelo_candidato=modelo,
+        score_similitud=score,
+        reporte_md=reporte,
+    )
+    st.download_button(
+        label="Descargar reporte PDF",
+        data=pdf_bytes,
+        file_name=f"reporte_{modelo.replace(' ', '_')}.pdf",
+        mime="application/pdf",
+        key=f"{key_prefix}_dl_{modelo}",
+    )
+    st.divider()
+
+
 # ── Estado del sistema cacheado (no reconecta en cada rerender) ──────────────
 @st.cache_data(ttl=30, show_spinner=False)
 def obtener_estado_sistema():
@@ -324,24 +489,8 @@ elif seccion == "Comparar productos":
         if "resultados_texto" in st.session_state:
             st.divider()
             for r in st.session_state["resultados_texto"]:
-                with st.expander(
-                    f"**{r['modelo']}** — Similitud: {r['score_similitud']}",
-                    expanded=True
-                ):
-                    st.markdown(r["reporte"])
-                    pdf_bytes = generar_reporte_pdf(
-                        consulta=st.session_state.get("consulta_texto", ""),
-                        modelo_candidato=r["modelo"],
-                        score_similitud=r["score_similitud"],
-                        reporte_md=r["reporte"],
-                    )
-                    st.download_button(
-                        label="Descargar reporte PDF",
-                        data=pdf_bytes,
-                        file_name=f"reporte_{r['modelo'].replace(' ', '_')}.pdf",
-                        mime="application/pdf",
-                        key=f"dl_texto_{r['modelo']}"
-                    )
+                r["consulta"] = st.session_state.get("consulta_texto", "")
+                mostrar_resultado(r, key_prefix="texto")
 
     else:
 
@@ -412,24 +561,8 @@ elif seccion == "Comparar productos":
         if "resultados_pdf" in st.session_state:
             st.divider()
             for r in st.session_state["resultados_pdf"]:
-                with st.expander(
-                    f"**{r['modelo']}** — Similitud: {r['score_similitud']}",
-                    expanded=True
-                ):
-                    st.markdown(r["reporte"])
-                    pdf_bytes = generar_reporte_pdf(
-                        consulta=st.session_state.get("consulta_pdf", ""),
-                        modelo_candidato=r["modelo"],
-                        score_similitud=r["score_similitud"],
-                        reporte_md=r["reporte"],
-                    )
-                    st.download_button(
-                        label="Descargar reporte PDF",
-                        data=pdf_bytes,
-                        file_name=f"reporte_{r['modelo'].replace(' ', '_')}.pdf",
-                        mime="application/pdf",
-                        key=f"dl_pdf_{r['modelo']}"
-                    )
+                r["consulta"] = st.session_state.get("consulta_pdf", "")
+                mostrar_resultado(r, key_prefix="pdf")
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -446,7 +579,7 @@ elif seccion == "Historial de comparaciones":
         st.caption(f"{len(comparaciones)} comparaciones registradas")
         st.divider()
 
-        for comp in comparaciones:
+        for idx, comp in enumerate(comparaciones):
             tipo_label = "Texto libre" if comp["tipo"] == "texto" else "PDF"
             n_resultados = len(comp["resultados"])
             encabezado = f"{comp['fecha']}  —  {tipo_label}  —  {n_resultados} candidato{'s' if n_resultados != 1 else ''}"
@@ -456,30 +589,13 @@ elif seccion == "Historial de comparaciones":
                 st.divider()
 
                 for r in comp["resultados"]:
-                    st.markdown(f"**{r['modelo']}** — Similitud: {r['score_similitud']}")
-                    st.markdown(r["reporte"])
+                    r["consulta"] = comp["consulta"]
+                    mostrar_resultado(r, key_prefix=f"hist_{idx}_{comp['id']}")
 
-                    from core.reporte_pdf import generar_reporte_pdf
-                    pdf_bytes = generar_reporte_pdf(
-                        consulta=comp["consulta"],
-                        modelo_candidato=r["modelo"],
-                        score_similitud=r["score_similitud"],
-                        reporte_md=r["reporte"],
-                    )
-                    col1, col2 = st.columns([2, 1])
-                    with col1:
-                        st.download_button(
-                            label="Descargar reporte PDF",
-                            data=pdf_bytes,
-                            file_name=f"reporte_{r['modelo'].replace(' ', '_')}.pdf",
-                            mime="application/pdf",
-                            key=f"hist_dl_{comp['id']}_{r['id']}"
-                        )
-                    with col2:
-                        if st.button("Eliminar", key=f"hist_del_{comp['id']}"):
-                            eliminar_comparacion(comp["id"])
-                            st.rerun()
-                    st.divider()
+                # Botón eliminar una sola vez por comparación, fuera del loop de resultados
+                if st.button("Eliminar comparación", key=f"hist_del_{idx}_{comp['id']}"):
+                    eliminar_comparacion(comp["id"])
+                    st.rerun()
 
 
 # ════════════════════════════════════════════════════════════════════════════

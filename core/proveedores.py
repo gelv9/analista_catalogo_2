@@ -85,10 +85,12 @@ def _extraer_texto_portada(ruta_pdf: str, paginas_proveedor: int = 2) -> str:
 
 # ── Extracción con regex ──────────────────────────────────────────────────────
 
-# Teléfonos: acepta formatos argentinos e internacionales
-# Ej: +54 341 792 1137 | +54 3404 480715 | (011) 4444-5555
+# Teléfonos: exige prefijo internacional (+) o código de área entre paréntesis
+# Acepta: +54 341 792 1137 | +54 3404 480715 | (011) 4444-5555
+# Rechaza: secuencias numéricas técnicas sin prefijo (220, 50Hz, etc.)
 _RE_TELEFONO = re.compile(
-    r'(\+?\d[\d\s\-().]{7,20}\d)'
+    r'(?:\+\d{1,3}[\s\-]?(?:\d[\s\-]?){6,14}\d'   # +54 341 792 1137
+    r'|\(\d{2,5}\)[\s\-]?\d{3,5}[\s\-]?\d{3,5})'   # (011) 4444-5555
 )
 
 # Emails
